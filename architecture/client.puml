@@ -1,0 +1,54 @@
+@startuml
+!pragma layout smetana
+title Клиент — регистрация и передача
+hide empty members
+skinparam classAttributeIconSize 0
+
+class Client {
+    - _sessionId : uint64_t
+    + run()
+    - connect()
+    - sendLoop()
+    - disconnect()
+}
+class ReceptionClient {
+    - _locked : bool
+    + registerClient(request) : RegistrationResponse
+    + acknowledge(status)
+    + waitDone() : RegistrationResult
+    + serverExited() : bool
+}
+class RingBuffer {
+    + {static} open(name, capacity, wakeThreshold)
+    + push(packet) : bool
+    + requestStop()
+}
+class Packet {
+    + _data : 1020 байт
+    + _crc : uint32_t
+}
+class PacketGenerator {
+    + {static} generate(seed) : Packet
+}
+class SharedMemory
+class UniqueFd
+
+Client *-- ReceptionClient : _reception
+Client *-- "0..1" RingBuffer : _buffer
+Client *-- Packet : _packet
+Client ..> PacketGenerator : готовит пакет
+ReceptionClient *-- UniqueFd : _server (pidfd)
+ReceptionClient *-- SharedMemory : ресепшен
+RingBuffer *-- SharedMemory : кольцо сессии
+
+note left of ReceptionClient
+  PID и время запуска клиент передаёт при регистрации.
+  Мьютекс удерживается от запроса до чтения DONE.
+end note
+note bottom of RingBuffer
+  Клиент открывает кольцо до ACK.
+  После DONE с результатом Success
+  sendLoop() повторяет push(_packet).
+  При ожидании места проверяется pidfd сервера.
+end note
+@enduml

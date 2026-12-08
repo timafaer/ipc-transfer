@@ -1,0 +1,10 @@
+#pragma once
+
+#include <cstddef>
+
+namespace ipc {
+
+// Оба процесса используют это значение при вычислении смещений в SHM.
+inline constexpr std::size_t cacheLineSize = @IPC_CACHE_LINE_SIZE@;
+
+}

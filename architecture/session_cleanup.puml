@@ -1,0 +1,34 @@
+@startuml
+title Завершение сессии и учёт последних пакетов
+participant "Клиент" as C
+participant "Воркер сессии" as W
+participant "SessionManager" as M
+participant "Поток очистки\nprocessCleanupQueue()" as Q
+
+alt Клиент штатно завершает передачу
+    C -> W : Закрыть кольцо и разбудить ожидающих
+    W -> W : Дочитать опубликованные пакеты
+else Клиент погиб
+    W -> W : Израсходовать доступные пакеты, при ожидании\nпустого кольца обнаружить выход по pidfd
+else Останавливается сервер
+    M -> M : stopAll() после остановки ресепшена.\nУбрать Pending, перенести работающие сессии\nв _retiredSessions в состоянии Stopping
+    M -> W : Выставить _stopRequested и закрыть кольцо
+end
+W -> W : Завершить цикл чтения, вызвать stopRing()
+W -> M : onSessionFinished(session)
+M -> M : Под мьютексом перенести Running в _retiredSessions,\nвыставить Finished и положить итератор в _cleanupQueue
+M -> Q : _cleanupCv.notify_one()
+
+Q -> M : Извлечь итератор под мьютексом
+Q -> W : join() с освобождённым мьютексом реестра
+W --> Q : Воркер завершился
+Q -> M : Под мьютексом прибавить счётчики к _retiredTotals\nи извлечь узел из _retiredSessions через splice()
+Q -> Q : Освободить отображение кольца и pidfd вне блокировки
+
+note over M,Q
+  Итератор списка остаётся действителен при splice().
+  sampleTotals() складывает счётчики обоих списков с _retiredTotals.
+  Перенос итогов и изъятие узла выполняются под одной блокировкой,
+  поэтому пакет учитывается один раз и после выхода клиента.
+end note
+@enduml

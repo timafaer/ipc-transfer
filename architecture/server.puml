@@ -1,0 +1,64 @@
+@startuml
+!pragma layout smetana
+title Сервер — потоки и владельцы ресурсов
+hide empty members
+skinparam classAttributeIconSize 0
+
+class Server {
+    + run()
+    - start()
+    - stop()
+}
+class ReceptionServer {
+    - acceptLoop()
+    - handleRegistration(request)
+    - recoverRegistration()
+}
+class SessionManager {
+    + prepareSession(request) : RegistrationResponse
+    + startSession(id) : bool
+    + cancelPending(id) : bool
+    + stopAll()
+    - processClient(session)
+    - processCleanupQueue()
+}
+class Statistics {
+    - reportLoop()
+}
+class ClientSession {
+    + _id : uint64_t
+    + _pidfd : UniqueFd
+    + _buffer : RingBuffer
+    + _expected : Packet
+    + _stats : ClientStats
+    + _worker : std::thread
+    + _state : SessionState
+}
+class PacketValidator {
+    + {static} validateMemcmp(packet, expected) : bool
+    + {static} validateCrc32c(packet) : bool
+}
+
+Server *-- ReceptionServer
+Server *-- SessionManager
+Server *-- Statistics
+ReceptionServer --> SessionManager : регистрирует
+Statistics --> SessionManager : читает счётчики
+SessionManager *-- "0..*" ClientSession
+SessionManager ..> PacketValidator : проверяет в слоте кольца
+
+note left of ReceptionServer
+  Поток регистрации принимает один запрос за раз.
+  Имя ресепшена публикуется после инициализации.
+end note
+note bottom of ClientSession
+  У работающей сессии один воркер.
+  Отдельный поток менеджера ждёт завершённые
+  сессии в очереди и освобождает их ресурсы.
+end note
+note right of Statistics
+  Каждые 3 с отдельный поток считает
+  прирост пакетов за фактический интервал.
+  Учитываются и уже завершённые сессии.
+end note
+@enduml

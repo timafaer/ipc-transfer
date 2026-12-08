@@ -1,0 +1,52 @@
+@startuml
+title Регистрация через одну общую область памяти
+participant "Клиент" as C
+participant "ReceptionLayout\nв общей памяти" as R
+participant "ReceptionServer" as S
+participant "SessionManager" as M
+
+C -> R : Захватить _registrationMutex (до 15 с в очереди)
+C -> R : Записать PID, время запуска и ID запроса\nПодать _requestSem
+R -> S : Запрос готов
+S -> M : prepareSession(request)
+M -> M : Проверить процесс, открыть pidfd,\nсоздать кольцо и сессию Pending
+M --> S : Параметры кольца, ID и seed\nлибо код ошибки подготовки
+S -> R : Записать _response, подать _responseSem
+R --> C : Ответ (ожидание до 8 с)
+
+alt Сервер получил ACK за 5 с
+    C -> C : Проверить ID запроса и статус.\nПри успехе открыть кольцо и подготовить пакет
+    C -> R : Очистить запрос, записать _ackStatus, подать _ackSem
+    R --> S : ACK
+    opt Сессия подготовлена и _ackStatus равен 0
+        S -> M : startSession(id)
+        M -> M : Удалить имя уже открытого кольца.\nДо трёх попыток создать воркер, пауза 20 мс
+        M --> S : Удалось ли запустить воркер
+    end
+    opt Есть Pending-сессия, воркер не запущен
+        S -> M : cancelPending(id)
+    end
+    S -> R : Записать Success или Failed в _registrationResult,\nочистить _response и _ackStatus, подать _doneSem
+    R --> C : DONE (ожидание до 8 с)
+    C -> R : Прочитать результат, вернуть Pending, отпустить мьютекс
+    C -> C : При Success начать передачу, при Failed завершиться
+else ACK просрочен
+    S -> M : Откатить Pending-сессию, если она создана
+    S -> R : Установить _broken
+end
+
+== Восстановление после сорванного обмена ==
+opt Таймаут ACK или потеря владельца во время регистрации
+    note over C,R
+      После EOWNERDEAD клиент выставляет _broken,
+      вызывает pthread_mutex_consistent и отпускает мьютекс.
+      Пока _broken установлен, новые клиенты ждут.
+    end note
+    S -> R : Захватить мьютекс. При EOWNERDEAD вызвать pthread_mutex_consistent
+    S -> R : Снять старые уведомления четырёх семафоров, очистить поля.\nВернуть Pending, сбросить _broken, отпустить мьютекс
+end
+note over S,M
+  Действующие кольца продолжают работу во время восстановления.
+  Ошибка самого отката или восстановления приводит к остановке сервера.
+end note
+@enduml
